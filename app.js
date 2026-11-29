@@ -60,14 +60,14 @@
     return { id: 'f' + i, name: r[0], cal: r[1], p: r[2], c: r[3], f: r[4], fe: r[5], custom: false };
   });
 
-  var TITLES = { today: 'Today', add: 'Add food', map: 'Map', plan: 'Plan' };
+  var TITLES = { today: 'Today', add: 'Add food', map: 'Map', calender : 'Calendar', plan: 'Plan' };
 
   var BARS = [
-    { key: 'cal', label: 'Calories', unit: 'kcal', dec: 0 },
-    { key: 'p', label: 'Protein', unit: 'g', dec: 0 },
-    { key: 'c', label: 'Carbs', unit: 'g', dec: 0 },
-    { key: 'f', label: 'Fat', unit: 'g', dec: 0 },
-    { key: 'fe', label: 'Iron', unit: 'mg', dec: 1 }
+    { key: 'cal', label: 'Calories', unit: 'kcal', dec: 0, color: 'var(--macro-cal)' },
+    { key: 'p', label: 'Protein', unit: 'g', dec: 0, color: 'var(--macro-protein)' },
+    { key: 'c', label: 'Carbs', unit: 'g', dec: 0, color: 'var(--macro-carbs)' },
+    { key: 'f', label: 'Fat', unit: 'g', dec: 0, color: 'var(--macro-fat)' },
+    { key: 'fe', label: 'Iron', unit: 'mg', dec: 1, color: 'var(--macro-iron)' }
   ];
 
   /* ---------- Saved state ---------- */
@@ -130,7 +130,10 @@
     mapHall: S.hall,
     customOpen: false,
     customName: '',
-    undo: null
+    undo: null,
+
+    calendarMonth: new Date(),
+    selectedDate: '',
   };
 
   /* ---------- Small helpers ---------- */
@@ -190,10 +193,36 @@
 
   /* ---------- Numbers ---------- */
 
-  function todayEntries() {
-    var key = new Date().toDateString();
-    return S.log.filter(function (e) { return new Date(e.ts).toDateString() === key; });
-  }
+  function dateKey(date) {
+  var month = date.getMonth() + 1;
+  var day = date.getDate();
+  return date.getFullYear() + '-' +
+    (month < 10 ? '0' : '') + month + '-' +
+    (day < 10 ? '0' : '') + day;
+}
+
+function dateFromKey(key) {
+  var parts = key.split('-');
+  return new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+}
+
+function entriesOnDate(key) {
+  return S.log.filter(function (entry) {
+    return dateKey(new Date(entry.ts)) === key;
+  });
+}
+
+var initialCalendarDate = new Date();
+U.calendarMonth = new Date(
+  initialCalendarDate.getFullYear(),
+  initialCalendarDate.getMonth(),
+  1
+);
+U.selectedDate = dateKey(initialCalendarDate);
+
+ function todayEntries() {
+  return entriesOnDate(dateKey(new Date()));
+}
 
   function totals(entries) {
     var t = { cal: 0, p: 0, c: 0, f: 0, fe: 0 };
@@ -256,23 +285,50 @@
   }
 
   /* ---------- Screens ---------- */
+function macroBars(entries) {
+  var t = totals(entries);
+
+  return BARS.map(function (b) {
+    var cur = t[b.key];
+    var tgt = target(b.key);
+    var pct = tgt > 0 ? Math.min(100, cur / tgt * 100) : 0;
+    var over = tgt > 0 && cur > tgt;
+    var curText = b.dec ? r1(cur) : Math.round(cur);
+
+    return '<div class="bar"><div class="bar-top"><span>' + b.label + '</span>' +
+      '<span class="num">' + curText + ' / ' + tgt + ' ' + b.unit + '</span></div>' +
+      '<div class="rule' + (over ? ' over' : '') + '">' +
+      '<i style="--bar-color:' + b.color + ';width:' + pct + '%"></i></div></div>';
+  }).join('');
+}
+
+  function calendarRings(entries) {
+    var t = totals(entries);
+    var radii = [20, 16, 12, 8, 4];
+
+    var circles = BARS.map(function (b, i) {
+      var radius = radii[i];
+      var circumference = 2 * Math.PI * radius;
+      var goal = target(b.key);
+      var percent = goal > 0 ? Math.min(t[b.key] / goal * 100, 100) : 0;
+      var emptyPart = circumference * (1 - percent / 100);
+
+      return '<circle class="calendar-ring-track" cx="22" cy="22" r="' + radius + '"/>' +
+        '<circle class="calendar-ring-progress" cx="22" cy="22" r="' + radius +
+        '" stroke="' + b.color +
+        '" stroke-dasharray="' + circumference +
+        '" stroke-dashoffset="' + emptyPart +
+        '" transform="rotate(-90 22 22)"/>';
+    }).join('');
+
+    return '<svg class="calendar-rings" viewBox="0 0 44 44" aria-hidden="true">' +
+      circles + '</svg>';
+  }
 
   function renderToday() {
     var pm = planMath();
     var entries = todayEntries().slice().sort(function (a, b) { return b.ts - a.ts; });
-    var t = totals(entries);
-
-    var bars = BARS.map(function (b) {
-      var cur = t[b.key];
-      var tgt = target(b.key);
-      var pct = tgt > 0 ? Math.min(100, cur / tgt * 100) : 0;
-      var over = tgt > 0 && cur > tgt;
-      var curText = b.dec ? r1(cur) : Math.round(cur);
-      return '<div class="bar"><div class="bar-top"><span>' + b.label + '</span>' +
-        '<span class="num">' + curText + ' / ' + tgt + ' ' + b.unit + '</span></div>' +
-        '<div class="rule' + (b.key === 'fe' ? ' iron' : '') + (over ? ' over' : '') + '">' +
-        '<i style="width:' + pct + '%"></i></div></div>';
-    }).join('');
+    var bars = macroBars(entries);
 
     var meals = entries.length ? '<ul class="list">' + entries.map(mealRow).join('') + '</ul>'
       : '<p class="empty">Nothing logged yet today. Tap Add food, add your items, then log them as one meal.</p>';
@@ -528,12 +584,96 @@
       '<p class="note">The balances shown are sample numbers. Enter your own, and Tray only does the math.</p>';
   }
 
+
+  function renderCalendar() {
+  var year = U.calendarMonth.getFullYear();
+  var month = U.calendarMonth.getMonth();
+  var firstDay = new Date(year, month, 1);
+  var daysInMonth = new Date(year, month + 1, 0).getDate();
+
+  var weekdays = ['S', 'M', 'T', 'W', 'T', 'F', 'S'].map(function (label) {
+    return '<span class="calendar-weekday">' + label + '</span>';
+  }).join('');
+
+  var cells = '';
+
+  for (var blank = 0; blank < firstDay.getDay(); blank++) {
+    cells += '<span class="calendar-blank" aria-hidden="true"></span>';
+  }
+
+  for (var day = 1; day <= daysInMonth; day++) {
+    var date = new Date(year, month, day);
+    var key = dateKey(date);
+    var entries = entriesOnDate(key);
+    var rings = calendarRings(entries);
+    var selected = key === U.selectedDate ? ' selected' : '';
+    var label = date.toLocaleDateString([], {
+      weekday: 'long',
+      month: 'long',
+      day: 'numeric'
+    });
+
+    cells += '<button type="button" class="calendar-day' + selected +
+      '" data-action="select-day" data-date="' + key +
+      '" aria-label="' + esc(label) + ', ' + entries.length + ' meals">' +
+      '<span>' + day + '</span>' +
+      rings + '</button>';
+  }
+
+  var monthTitle = firstDay.toLocaleDateString([], {
+    month: 'long',
+    year: 'numeric'
+  });
+
+  var selectedDate = dateFromKey(U.selectedDate);
+  var selectedEntries = entriesOnDate(U.selectedDate)
+    .slice()
+    .sort(function (a, b) { return b.ts - a.ts; });
+
+  var meals = selectedEntries.length
+    ? '<ul class="list">' + selectedEntries.map(mealRow).join('') + '</ul>'
+    : '<p class="empty">No meals logged for this day.</p>';
+
+  var legend = BARS.map(function (b) {
+  return '<span class="calendar-legend-item"><i style="background:' +
+    b.color + '"></i>' + b.label + '</span>';
+  }).join('');
+
+  return '<section class="card">' +
+    '<div class="row">' +
+      '<button class="small" data-action="calendar-prev" aria-label="Previous month">‹</button>' +
+      '<h2>' + esc(monthTitle) + '</h2>' +
+      '<button class="small" data-action="calendar-next" aria-label="Next month">›</button>' +
+    '</div>' +
+    '<div class="calendar-grid">' + weekdays + cells + '</div>' +
+    '<p class="note">Rings go from outside to inside:</p>' +
+    '<div class="calendar-legend">' + legend + '</div>' +
+    '</section>' +
+    '<section class="card">' +
+      '<h2>' + esc(selectedDate.toLocaleDateString([], {
+        weekday: 'long',
+        month: 'long',
+        day: 'numeric',
+        year: 'numeric'
+      })) + '</h2>' +
+      '<div style="height:12px"></div>' +
+      '<div class="bars">' + macroBars(selectedEntries) + '</div>' +
+    '</section>' +
+    '<div class="row"><h2>Meals</h2><span class="num">' +
+      selectedEntries.length + '</span></div>' +
+    meals;
+}
   /* ---------- Painting ---------- */
+
 
   function render() {
     $('screen-title').textContent = TITLES[U.tab];
     $('today-label').textContent = new Date().toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
-    var screens = { today: renderToday, add: renderAdd, map: renderMap, plan: renderPlan };
+    var screens = { today: renderToday, 
+      add: renderAdd, 
+      map: renderMap, 
+      calender: renderCalendar,
+      plan: renderPlan};
     $('screen').innerHTML = screens[U.tab]();
     var tabs = document.querySelectorAll('.tab');
     for (var i = 0; i < tabs.length; i++) {
@@ -651,9 +791,32 @@
 
   function handleAction(el) {
     var a = el.getAttribute('data-action');
-    var id = el.getAttribute('data-id');
+    var id = el.getAttribute('data-id')
+    var date = el.getAttribute('data-date');
     var n = num(el.getAttribute('data-n'), 0);
     switch (a) {
+      case 'select-day':
+  U.selectedDate = date;
+  render();
+  break;
+case 'calendar-prev':
+  U.calendarMonth = new Date(
+    U.calendarMonth.getFullYear(),
+    U.calendarMonth.getMonth() - 1,
+    1
+  );
+  U.selectedDate = dateKey(U.calendarMonth);
+  render();
+  break;
+case 'calendar-next':
+  U.calendarMonth = new Date(
+    U.calendarMonth.getFullYear(),
+    U.calendarMonth.getMonth() + 1,
+    1
+  );
+  U.selectedDate = dateKey(U.calendarMonth);
+  render();
+  break;
       case 'goto':
         U.tab = el.getAttribute('data-tab');
         if (U.tab === 'map') U.mapHall = S.hall;
